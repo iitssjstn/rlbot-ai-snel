@@ -12,7 +12,47 @@ env:
   UPSTREAM_COMMIT: c774b30
 
 jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Get rlgymppo-rs and collision meshes
+        run: |
+          git clone https://github.com/VirxEC/rlgymppo_rs.git upstream
+          git -C upstream checkout "$UPSTREAM_COMMIT"
+          cp -r trainer/. upstream/rlgymppo-trainer/
+          pip install --no-deps --target meshpkg rlgym-rocket-league
+          for dir in upstream upstream/rlgymppo-trainer; do
+            mkdir -p "$dir/collision_meshes"
+            cp -r meshpkg/rlgym/rocket_league/sim/collision_meshes/soccar "$dir/collision_meshes/"
+          done
+
+      - name: Unit tests
+        working-directory: upstream
+        run: cargo test --release -p rlgymppo-trainer --lib --no-default-features --features flex
+
+      - name: Short training run through all phases (CPU)
+        working-directory: upstream
+        run: |
+          run() { sleep 900 | SMOKE=3 timeout 900 cargo run --release -p rlgymppo-trainer --example run --no-default-features --features flex; }
+          cargo build --release -p rlgymppo-trainer --example run --no-default-features --features flex
+          for phase in 1 2 3; do
+            echo "$phase" > fase.txt
+            run
+            ls checkpoints backups 2>/dev/null || true
+          done
+          test -d checkpoints
+          ls backups | grep voor-fase-2
+          ls backups | grep voor-fase-3
+
   windows:
+    needs: test
     runs-on: windows-latest
     timeout-minutes: 120
     steps:
@@ -29,7 +69,7 @@ jobs:
         run: |
           git clone https://github.com/VirxEC/rlgymppo_rs.git upstream
           git -C upstream checkout "$UPSTREAM_COMMIT"
-          cp trainer/lib.rs upstream/rlgymppo-trainer/src/lib.rs
+          cp -r trainer/. upstream/rlgymppo-trainer/
 
       - name: Install matching PyTorch (LibTorch)
         shell: bash
@@ -57,12 +97,12 @@ jobs:
         shell: bash
         run: |
           mkdir dist
-          cp upstream/target/release/examples/run.exe dist/rlbot-snel.exe
-          cp start.bat LICENSE dist/
+          cp upstream/target/release/examples/run.exe dist/rlbot-ai.exe
+          cp start.bat LICENSE README.md dist/
           cp upstream/Cargo.lock dist/
           printf '%s\r\n' "$TORCH" > dist/torch-version.txt
 
       - uses: actions/upload-artifact@v4
         with:
-          name: rlbot-snel-windows
+          name: rlbot-ai-windows
           path: dist

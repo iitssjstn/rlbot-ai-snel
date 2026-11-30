@@ -1,28 +1,32 @@
 #![recursion_limit = "256"]
-// Snelheidstest: 1v1, policy en critic 3x512, geen shared head, geen norm.
+//! 1v1-training. Fase staat in fase.txt: 1 = bal raken, 2 = scoren, 3 = pro-trucs.
+mod beheer;
+mod rewards;
+mod states;
+#[cfg(test)]
+mod tests;
 
+
+use std::path::Path;
 use std::thread::available_parallelism;
 
 use burn::tensor::Device;
 use rand::rngs::SmallRng;
 use rand::{Rng, SeedableRng, rng};
-use rlgymppo::rlgym::{Env, GameState, SharedInfoProvider};
+use rlgymppo::rlgym::{Env, GameState, SharedInfoProvider, Truncate};
 use rlgymppo::rocketsim::{Arena, ArenaEvent, CarBodyConfig, GameMode, Team, init_from_default};
 use rlgymppo::utils::actions::DefaultAction;
-use rlgymppo::utils::obs::DefaultObs;
+use rlgymppo::utils::obs::AdvancedObs;
 use rlgymppo::utils::shared_info::{SharedInfoReport, SharedInfoRng};
-use rlgymppo::utils::state_setters::{KickoffState, RandomState, WeightedState};
-use rlgymppo::utils::terminal::{
-    AnyTerminal, NoTouchCondition, OnGoalCondition, RandomGameEndedCondition,
-};
-use rlgymppo::utils::{AvgTracker, Report, rewards};
+use rlgymppo::utils::terminal::{AnyTerminal, OnGoalCondition};
+use rlgymppo::utils::{AvgTracker, Report, rewards::CombinedRewards};
 use rlgymppo::{
-    GaeEstimator, LearnerConfig, NormSelection, PpoLearnerConfig, SelfPlayConfig, SkillTrackerConfig,
-    any_terminal, combined_rewards, default_adamw_optimizer, weighted_state,
+    LearnerConfig, NormSelection, PpoLearnerConfig, SelfPlayConfig, SkillTrackerConfig,
+    any_terminal, default_adamw_optimizer,
 };
 
 pub struct SharedInfo {
-    rng: SmallRng,
+    pub(crate) rng: SmallRng,
     metrics: Report,
 }
 
@@ -83,92 +87,99 @@ impl SharedInfoReport for SharedInfo {
     }
 }
 
-const MIN_GAME_DURATION: u64 = 60 * 120;
-const MAX_GAME_DURATION: u64 = 3 * 60 * 120;
-type GameEndCond = RandomGameEndedCondition<MIN_GAME_DURATION, MAX_GAME_DURATION>;
+const NO_TOUCH_TICKS: u64 = 30 * 120;
+const MAX_TICKS: u64 = 300 * 120;
 
-const MAX_NO_TOUCH_DURATION: u64 = 10 * 120;
+/// Stopt een potje na 30 s zonder balcontact of na 5 minuten.
+#[derive(Default)]
+pub struct Timeouts {
+    start: u64,
+    last_touch: u64,
+}
 
-#[allow(clippy::type_complexity)]
-pub fn create_env(
-    game_id: Option<usize>,
-) -> Env<
-    WeightedState<SharedInfo>,
-    DefaultObs<1>,
-    DefaultAction<6, 8, 0>,
-    rewards::CombinedRewards<SharedInfo>,
+impl<SI> Truncate<SI> for Timeouts {
+    fn reset(&mut self, state: &GameState, _: &mut SI) {
+        self.start = state.tick_count;
+        self.last_touch = state.tick_count;
+    }
+
+    fn should_truncate(&mut self, state: &GameState, _: &mut SI) -> bool {
+        if state.events.iter().any(|e| matches!(e, ArenaEvent::CarHitBall(_))) {
+            self.last_touch = state.tick_count;
+        }
+        state.tick_count - self.last_touch >= NO_TOUCH_TICKS
+            || state.tick_count - self.start >= MAX_TICKS
+    }
+}
+
+type TrainingEnv = Env<
+    states::RandomSituation,
+    AdvancedObs<1>,
+    DefaultAction<2, 8, 0>,
+    CombinedRewards<SharedInfo>,
     AnyTerminal<SharedInfo>,
-    NoTouchCondition<MAX_NO_TOUCH_DURATION>,
+    Timeouts,
     SharedInfo,
-> {
-    let _ = game_id;
+>;
 
+pub fn create_env(phase: usize) -> TrainingEnv {
     let mut arena = Arena::new(GameMode::Soccar);
-
     arena.add_car(Team::Blue, CarBodyConfig::OCTANE);
     arena.add_car(Team::Orange, CarBodyConfig::OCTANE);
 
     Env::new(
         arena,
-        weighted_state![
-            KickoffState, 0.1;
-            RandomState<true, false, true>, 0.4;
-            RandomState<true, true, true>, 0.2;
-            RandomState<true, true, false>, 0.3;
-        ],
-        DefaultObs,
+        states::RandomSituation,
+        AdvancedObs,
         DefaultAction::default(),
-        combined_rewards![
-            "Reward/In Air", rewards::AirReward => 0.25;
-            "Reward/Face ball", rewards::FaceBallReward => 0.25;
-            "Reward/Velocity to ball", rewards::VelocityToBallReward => 4.0;
-        ],
-        any_terminal![OnGoalCondition, GameEndCond],
-        NoTouchCondition::default(),
+        rewards::for_phase(phase),
+        any_terminal![OnGoalCondition],
+        Timeouts::default(),
         SharedInfo::default(),
     )
 }
 
 pub fn default_config(
+    phase: usize,
     device: Device,
     render_device: Device,
     skill_tracker_device: Option<Device>,
-    async_skill_tracker: bool,
 ) -> LearnerConfig {
-    // Samples collected before each PPO update. Larger values reduce per-update
-    // overhead but use more CPU memory and make policy updates less frequent.
-    let timesteps_per_iteration = 100_000;
-    // Effective samples per optimizer update. Gradients from its mini-batches are
-    // accumulated before one update.
-    let batch_size = timesteps_per_iteration;
-    // Samples per forward/backward pass. Decrease when training runs out of VRAM.
-    let mini_batch_size = 50_000;
-    // CPU-to-GPU staging capacity. It must be at least `batch_size`.
-    let gpu_timestep_buffer_size = batch_size;
-    // Inference-only batch for critic bootstrapping at truncated trajectories.
-    // It can usually be larger than `mini_batch_size` because it holds no gradients.
-    let truncation_value_batch_size = batch_size;
-    let lr = 2e-4;
-    let num_pools = 2;
+    // SMOKE=<aantal> is alleen voor de automatische proefrun op GitHub.
+    let smoke: Option<u64> = std::env::var("SMOKE").ok().and_then(|v| v.parse().ok());
+    let batch_size = match (smoke, phase) {
+        (Some(_), _) => 4_000,
+        (None, 1) => 50_000,
+        _ => 100_000,
+    };
+    let num_pools = if smoke.is_some() { 1 } else { 2 };
+    let games = if smoke.is_some() { 8 } else { 512 / num_pools };
 
     LearnerConfig {
         render: false,
         num_pools,
-        num_threads_per_pool: available_parallelism().unwrap().get() / num_pools,
-        num_games_per_pool: 512 / num_pools,
-        timesteps_per_save: 100_000_000,
-        checkpoints_limit: None,
+        num_threads_per_pool: (available_parallelism().unwrap().get() / num_pools).max(1),
+        num_games_per_pool: games,
+        num_additional_iterations: smoke,
+        timesteps_per_save: 10_000_000,
+        checkpoints_limit: Some(10),
+        checkpoints_folder: beheer::CHECKPOINTS.into(),
+        checkpoint_callback: Some(Box::new(|checkpoint: &Path| {
+            if let Err(error) = beheer::milestone(Path::new("."), checkpoint) {
+                eprintln!("Back-up mislukt: {error}");
+            }
+        })),
         ppo: PpoLearnerConfig {
-            timesteps_per_iteration,
+            timesteps_per_iteration: batch_size,
             batch_size,
-            mini_batch_size,
-            gpu_timestep_buffer_size,
-            truncation_value_batch_size,
+            mini_batch_size: if smoke.is_some() { 2_000 } else { 50_000 },
+            gpu_timestep_buffer_size: batch_size,
+            truncation_value_batch_size: batch_size,
             epochs: 2,
-            learning_rate: lr,
-            entropy_scale: 0.024,
-            gae_estimator: GaeEstimator::TerminationTime,
-            max_episode_length: Some(1800),
+            learning_rate: 2e-4,
+            // aandeel van de maximale entropy; lager na fase 1
+            entropy_scale: if phase == 1 { 0.025 } else { 0.015 },
+            max_episode_length: Some((MAX_TICKS / 8) as usize),
             ..Default::default()
         },
         self_play: SelfPlayConfig::default(),
@@ -177,7 +188,6 @@ pub fn default_config(
         policy_layer_sizes: vec![512; 3],
         critic_layer_sizes: vec![512; 3],
         norm: NormSelection::None,
-        checkpoints_folder: "checkpoints_snelheidstest".into(),
         device,
         render_device,
         skill_tracker_device,
@@ -193,17 +203,20 @@ pub fn run(
     device: Device,
     render_device: Device,
     skill_tracker_device: Option<Device>,
-    async_skill_tracker: bool,
+    _async_skill_tracker: bool,
 ) {
     init_from_default(cfg!(not(debug_assertions))).unwrap();
+    let phase = match beheer::prepare(Path::new(".")) {
+        Ok(phase) => phase,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
+    println!("Fase {phase}");
 
-    let mut learner = default_config(
-        device,
-        render_device,
-        skill_tracker_device,
-        async_skill_tracker,
-    )
-    .init(create_env, default_adamw_optimizer());
+    let mut learner = default_config(phase, device, render_device, skill_tracker_device)
+        .init(move |_| create_env(phase), default_adamw_optimizer());
     learner.load();
     learner.learn();
 }

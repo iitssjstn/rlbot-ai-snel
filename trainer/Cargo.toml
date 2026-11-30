@@ -1,0 +1,28 @@
+[package]
+name = "rlgymppo-trainer"
+version = "0.1.0"
+edition = "2024"
+
+[[example]]
+name = "run"
+required-features = ["backend"]
+
+[dependencies]
+burn = { version = "0.22.0", features = ["autodiff"] }
+rand = { workspace = true }
+rlgymppo = { path = "../rlgymppo", default-features = false }
+rlgymppo-utils = {path = "../rlgymppo-utils"}
+toml = "1.1.2"
+
+[features]
+default = ["wandb", "tui", "torch"]
+backend = []
+tui = ["rlgymppo/tui"]
+wandb = ["rlgymppo/wandb"]
+
+cuda = ["backend", "burn/cuda"]
+flex = ["backend", "burn/flex"]
+metal = ["backend", "burn/metal"]
+rocm = ["backend", "burn/rocm"]
+torch = ["backend", "burn/tch"]
+wgpu = ["backend", "burn/wgpu"]

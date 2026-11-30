@@ -1,0 +1,190 @@
+use std::path::Path;
+use std::sync::Once;
+use std::{fs, process};
+
+use rlgymppo::rlgym::{GameState, Reward, StateSetter};
+use rlgymppo::rocketsim::{
+    ArenaEvent, CarHitBallEvent, CarHitCarEvent, Mat3A, Vec3A, init_from_default,
+};
+
+use crate::rewards::*;
+use crate::{SharedInfo, beheer, create_env, states};
+
+fn init() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| init_from_default(true).unwrap());
+}
+
+/// Auto 0 (blauw) op de grond bij de oorsprong, neus naar +X, bal op 1000 voor hem.
+fn scene() -> GameState {
+    init();
+    let mut env = create_env(1);
+    let mut state = env.reset().0;
+    for (_, car) in &mut state.cars {
+        car.phys.rot_mat = Mat3A::IDENTITY;
+        car.phys.vel = Vec3A::ZERO;
+        car.phys.ang_vel = Vec3A::ZERO;
+        car.boost = 0.0;
+    }
+    state.cars[0].1.phys.pos = Vec3A::new(0.0, 0.0, 17.0);
+    state.cars[1].1.phys.pos = Vec3A::new(0.0, 3000.0, 17.0);
+    state.ball.phys.pos = Vec3A::new(1000.0, 0.0, 17.0);
+    state.ball.phys.vel = Vec3A::ZERO;
+    state.events.clear();
+    state
+}
+
+fn one(reward: &mut dyn Reward<()>, state: &GameState) -> f32 {
+    reward.get_rewards(state, &mut ())[0]
+}
+
+fn near(a: f32, b: f32) {
+    assert!((a - b).abs() < 1e-3, "{a} != {b}");
+}
+
+fn hit(state: &mut GameState) {
+    let car_idx = state.cars[0].0.idx;
+    state.events.push(ArenaEvent::CarHitBall(CarHitBallEvent {
+        car_idx,
+        contact_point: Vec3A::ZERO,
+        extra_hit_vel: Vec3A::ZERO,
+    }));
+}
+
+#[test]
+fn driving_and_facing() {
+    let mut s = scene();
+    s.cars[0].1.phys.vel = Vec3A::new(2300.0, 0.0, 0.0);
+    near(one(&mut SpeedToBall, &s), 1.0);
+    near(one(&mut FaceBall, &s), 1.0);
+    near(one(&mut Supersonic, &s), 1.0);
+    s.cars[0].1.phys.vel = Vec3A::new(-2300.0, 0.0, 0.0);
+    near(one(&mut SpeedToBall, &s), 0.0);
+    near(one(&mut Supersonic, &s), 0.0);
+}
+
+#[test]
+fn touches() {
+    let mut s = scene();
+    let mut power = PowerShot::default();
+    let mut nose = NoseTouch::default();
+    power.reset(&s, &mut ());
+    Reward::<()>::reset(&mut nose, &s, &mut ());
+    near(one(&mut Touch, &s), 0.0);
+    hit(&mut s);
+    s.ball.phys.vel = Vec3A::new(2000.0, 0.0, 0.0);
+    near(one(&mut Touch, &s), 1.0);
+    near(one(&mut power, &s), 0.5);
+    near(one(&mut nose, &s), 1.0);
+}
+
+#[test]
+fn goals_and_direction() {
+    let mut s = scene();
+    s.ball.phys.pos = Vec3A::new(0.0, 5300.0, 100.0);
+    assert_eq!(Goal.get_rewards(&s, &mut ()), vec![1.0, -1.0]);
+    s.ball.phys.pos = Vec3A::new(0.0, 0.0, 321.0);
+    s.ball.phys.vel = Vec3A::new(0.0, 6000.0, 0.0);
+    near(VelocityBallToGoal.get_rewards(&s, &mut ())[0], 1.0);
+    near(VelocityBallToGoal.get_rewards(&s, &mut ())[1], -1.0);
+}
+
+#[test]
+fn bump_only_for_the_bumper() {
+    let mut s = scene();
+    let (a, b) = (s.cars[0].0.idx, s.cars[1].0.idx);
+    s.events.push(ArenaEvent::CarHitCar(CarHitCarEvent {
+        bumper_car_idx: a,
+        victim_car_idx: b,
+        contact_point: Vec3A::ZERO,
+        is_demo: true,
+    }));
+    assert_eq!(Bump.get_rewards(&s, &mut ()), vec![2.0, 0.0]);
+}
+
+#[test]
+fn boost_pickup() {
+    let mut s = scene();
+    let mut reward = BoostPickup::default();
+    Reward::<()>::reset(&mut reward, &s, &mut ());
+    s.cars[0].1.boost = 100.0;
+    near(one(&mut reward, &s), 1.5);
+    near(one(&mut reward, &s), 0.0);
+}
+
+#[test]
+fn front_flip_forward_not_backward() {
+    for (speed, expected) in [(500.0, 1.0), (-500.0, 0.0)] {
+        let mut s = scene();
+        s.ball.phys.pos = Vec3A::new(3000.0, 0.0, 93.0);
+        s.cars[0].1.phys.vel = Vec3A::new(1000.0, 0.0, 0.0);
+        let mut reward = FrontFlip::default();
+        Reward::<()>::reset(&mut reward, &s, &mut ());
+        s.cars[0].1.has_flipped = true;
+        s.cars[0].1.phys.vel.x += speed;
+        near(one(&mut reward, &s), expected);
+    }
+}
+
+#[test]
+fn every_phase_runs_and_stays_finite() {
+    init();
+    for phase in 1..=3 {
+        let mut env = create_env(phase);
+        for _ in 0..20 {
+            let mut state = env.reset().0;
+            for step in 0..50 {
+                let result = env.step(&state, &[(step * 7) % 90, (step * 13) % 90]);
+                assert!(result.rewards.iter().all(|r| r.is_finite()));
+                assert!(result.obs.iter().all(|o| o.len() == 87 && o.iter().all(|v| v.is_finite())));
+                state = result.state;
+            }
+        }
+    }
+}
+
+#[test]
+fn random_situations_move_the_ball() {
+    init();
+    let mut env = create_env(2);
+    let mut shared = SharedInfo::default();
+    let mut moved = 0;
+    for _ in 0..200 {
+        states::RandomSituation.apply(&mut env.arena, &mut shared);
+        let before = env.current_state().ball.pos;
+        for _ in 0..30 {
+            env.arena.step_tick();
+        }
+        if env.current_state().ball.pos.distance(before) > 20.0 {
+            moved += 1;
+        }
+    }
+    // ongeveer de helft is aftrap (bal ligt stil), de rest moet echt bewegen
+    assert!((60..=140).contains(&moved), "{moved} van 200");
+}
+
+#[test]
+fn phase_change_backs_up_and_resets() {
+    let root = std::env::temp_dir().join(format!("rlbot-beheer-{}", process::id()));
+    let checkpoint = root.join(beheer::CHECKPOINTS).join("100");
+    fs::create_dir_all(&checkpoint).unwrap();
+    let stats = "cumulative_timesteps = 250000000\n[return_stat]\nmean = 5.0\nmean_sqr = 9.0\ncount = 10\n";
+    fs::write(checkpoint.join("stats.toml"), stats).unwrap();
+    fs::write(checkpoint.join("actor.bpk"), "a").unwrap();
+    fs::write(checkpoint.join("critic.bpk"), "c").unwrap();
+    fs::create_dir_all(root.join(beheer::CHECKPOINTS).join("200")).unwrap(); // half opgeslagen
+
+    fs::write(root.join("fase.txt"), "2").unwrap();
+    assert_eq!(beheer::prepare(&root).unwrap(), 2);
+    let new = fs::read_to_string(checkpoint.join("stats.toml")).unwrap();
+    assert!(new.contains("count = 0"), "{new}");
+    let saved = root.join("backups/voor-fase-2-bij-250m/100/stats.toml");
+    assert!(fs::read_to_string(saved).unwrap().contains("count = 10"));
+    assert!(root.join("backups/onvolledig-200").exists());
+
+    beheer::milestone(&root, &checkpoint).unwrap();
+    assert!(root.join("backups/200m/100/actor.bpk").exists());
+    fs::write(root.join("fase.txt"), "9").unwrap();
+    assert!(beheer::prepare(Path::new(&root)).is_err());
+    fs::remove_dir_all(&root).unwrap();
+}

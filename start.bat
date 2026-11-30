@@ -18,7 +18,7 @@ if not exist libtorch-env\klaar.txt (
 
 set "PATH=%~dp0libtorch-env\Lib\site-packages\torch\lib;%PATH%"
 xcopy /Y /I /Q "%MESHES%" collision_meshes\soccar >nul || goto einde
-rlbot-snel.exe
+rlbot-ai.exe
 
 :einde
 echo.
