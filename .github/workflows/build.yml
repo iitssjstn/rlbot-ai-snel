@@ -106,3 +106,33 @@ jobs:
         with:
           name: rlbot-ai-windows
           path: dist
+
+  speler:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Build player
+        shell: bash
+        run: |
+          git clone https://github.com/VirxEC/rlgymppo_rs.git upstream
+          git -C upstream checkout "$UPSTREAM_COMMIT"
+          mkdir -p upstream/rlgymppo-rlbot/examples/speler
+          cp speler/main.rs upstream/rlgymppo-rlbot/examples/speler/
+          cd upstream
+          cargo build --release -p rlgymppo-rlbot --example speler
+
+      - name: Package
+        shell: bash
+        run: |
+          mkdir -p dist/speler
+          cp upstream/target/release/examples/speler.exe dist/speler/rlbot-speler.exe
+          cp speler/bot.toml speler/match.toml speler/play.py dist/speler/
+          cp speler/speel.bat dist/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rlbot-ai-speler
+          path: dist

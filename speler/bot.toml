@@ -1,0 +1,9 @@
+[settings]
+name = "Mijn AI Bot (snel)"
+agent_id = "local/rlbot-ai-snel"
+root_dir = ""
+run_command = ".\\rlbot-speler.exe"
+
+[details]
+description = "Zelf getrainde 1v1-bot"
+language = "Rust"
