@@ -3,6 +3,8 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use crate::settings;
+
 pub const CHECKPOINTS: &str = "checkpoints";
 const BACKUPS: &str = "backups";
 const PHASE_FILE: &str = "fase.txt"; // dit pas jij aan
@@ -64,41 +66,54 @@ fn latest(root: &Path) -> io::Result<Option<PathBuf>> {
     Ok(None)
 }
 
-/// Leest de fase en maakt bij een wissel eerst een back-up.
-pub fn prepare(root: &Path) -> io::Result<usize> {
+/// Leest fase en instellingen. Bij een fase-wissel of andere beloningen: eerst een back-up.
+pub fn prepare(root: &Path) -> io::Result<(usize, settings::Phase)> {
     let phase_file = root.join(PHASE_FILE);
     if !phase_file.exists() {
         fs::write(&phase_file, "1")?;
     }
     let text = fs::read_to_string(&phase_file)?;
     let phase: usize = match text.trim().trim_start_matches('\u{feff}').parse() {
-        Ok(p @ 1..=3) => p,
+        Ok(p) if p >= 1 => p,
         _ => {
-            let msg = format!("fase.txt moet 1, 2 of 3 bevatten, niet '{}'", text.trim());
+            let msg = format!("fase.txt moet een fasenummer bevatten, niet '{}'", text.trim());
             return Err(io::Error::new(io::ErrorKind::InvalidData, msg));
         }
     };
+    // eerst controleren, zodat een typfout niets aan je checkpoints verandert
+    let config = settings::load(root, phase)?;
+    let signature = config.reward_signature();
 
-    let previous = fs::read_to_string(root.join(ACTIVE_FILE)).ok();
-    if previous.as_deref().map(str::trim) != Some(phase.to_string().as_str()) {
-        if let Some(checkpoint) = latest(root)? {
-            let mut stats = read_stats(&checkpoint).expect("net gecontroleerd");
-            let name = format!("voor-fase-{phase}-bij-{}m", steps(&stats) / 1_000_000);
-            backup(root, &checkpoint, &name)?;
-            // de schaal van de beloningen verandert per fase, dus opnieuw meten
-            let mut reset = toml::Table::new();
-            reset.insert("mean".into(), toml::Value::Float(0.0));
-            reset.insert("mean_sqr".into(), toml::Value::Float(0.0));
-            reset.insert("count".into(), toml::Value::Integer(0));
-            stats.insert("return_stat".into(), toml::Value::Table(reset));
-            fs::write(checkpoint.join("stats.toml"), stats.to_string())?;
-            println!("Fase gewijzigd naar {phase}; back-up: backups/{name}");
-        }
-    } else {
-        latest(root)?;
+    let active = fs::read_to_string(root.join(ACTIVE_FILE)).unwrap_or_default();
+    let mut lines = active.lines().map(str::trim);
+    let previous_phase = lines.next().and_then(|l| l.parse::<usize>().ok());
+    // oudere versies bewaarden alleen het nummer
+    let previous_signature = lines.next();
+
+    let new_phase = previous_phase != Some(phase);
+    let new_rewards = previous_signature.is_some_and(|old| old != signature);
+
+    let newest = latest(root)?;
+    if let Some(checkpoint) = newest.filter(|_| new_phase || new_rewards) {
+        let mut stats = read_stats(&checkpoint).expect("net gecontroleerd");
+        let millions = steps(&stats) / 1_000_000;
+        let name = if new_phase {
+            format!("voor-fase-{phase}-bij-{millions}m")
+        } else {
+            format!("voor-aanpassing-bij-{millions}m")
+        };
+        backup(root, &checkpoint, &name)?;
+        // de schaal van de beloningen verandert, dus opnieuw meten
+        let mut reset = toml::Table::new();
+        reset.insert("mean".into(), toml::Value::Float(0.0));
+        reset.insert("mean_sqr".into(), toml::Value::Float(0.0));
+        reset.insert("count".into(), toml::Value::Integer(0));
+        stats.insert("return_stat".into(), toml::Value::Table(reset));
+        fs::write(checkpoint.join("stats.toml"), stats.to_string())?;
+        println!("Fase of beloningen gewijzigd; back-up: backups/{name}");
     }
-    fs::write(root.join(ACTIVE_FILE), phase.to_string())?;
-    Ok(phase)
+    fs::write(root.join(ACTIVE_FILE), format!("{phase}\n{signature}"))?;
+    Ok((phase, config))
 }
 
 /// Na elke save: bewaar elke 100 miljoen steps een versie die nooit verdwijnt.

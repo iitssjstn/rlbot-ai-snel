@@ -8,7 +8,7 @@ use rlgymppo::rocketsim::{
 };
 
 use crate::rewards::*;
-use crate::{SharedInfo, beheer, create_env, states};
+use crate::{SharedInfo, beheer, create_env, settings, states};
 
 fn init() {
     static ONCE: Once = Once::new();
@@ -18,7 +18,7 @@ fn init() {
 /// Auto 0 (blauw) op de grond bij de oorsprong, neus naar +X, bal op 1000 voor hem.
 fn scene() -> GameState {
     init();
-    let mut env = create_env(1);
+    let mut env = create_env(&settings::default_phase(1));
     let mut state = env.reset().0;
     for (_, car) in &mut state.cars {
         car.phys.rot_mat = Mat3A::IDENTITY;
@@ -130,7 +130,7 @@ fn front_flip_forward_not_backward() {
 fn every_phase_runs_and_stays_finite() {
     init();
     for phase in 1..=3 {
-        let mut env = create_env(phase);
+        let mut env = create_env(&settings::default_phase(phase));
         for _ in 0..20 {
             let mut state = env.reset().0;
             for step in 0..50 {
@@ -146,11 +146,11 @@ fn every_phase_runs_and_stays_finite() {
 #[test]
 fn random_situations_move_the_ball() {
     init();
-    let mut env = create_env(2);
+    let mut env = create_env(&settings::default_phase(2));
     let mut shared = SharedInfo::default();
     let mut moved = 0;
     for _ in 0..200 {
-        states::RandomSituation.apply(&mut env.arena, &mut shared);
+        states::RandomSituation { kickoff_chance: 0.5 }.apply(&mut env.arena, &mut shared);
         let before = env.current_state().ball.pos;
         for _ in 0..30 {
             env.arena.step_tick();
@@ -175,16 +175,53 @@ fn phase_change_backs_up_and_resets() {
     fs::create_dir_all(root.join(beheer::CHECKPOINTS).join("200")).unwrap(); // half opgeslagen
 
     fs::write(root.join("fase.txt"), "2").unwrap();
-    assert_eq!(beheer::prepare(&root).unwrap(), 2);
+    assert_eq!(beheer::prepare(&root).unwrap().0, 2);
     let new = fs::read_to_string(checkpoint.join("stats.toml")).unwrap();
     assert!(new.contains("count = 0"), "{new}");
     let saved = root.join("backups/voor-fase-2-bij-250m/100/stats.toml");
     assert!(fs::read_to_string(saved).unwrap().contains("count = 10"));
     assert!(root.join("backups/onvolledig-200").exists());
 
+    // zelfde fase, andere beloning: ook een back-up en opnieuw meten
+    fs::write(checkpoint.join("stats.toml"), stats).unwrap();
+    beheer::prepare(&root).unwrap();
+    let same = fs::read_to_string(checkpoint.join("stats.toml")).unwrap();
+    assert!(same.contains("count = 10"), "{same}");
+    let file = root.join(settings::FILE);
+    let edited = fs::read_to_string(&file).unwrap().replace("doelpunt = 200.0", "doelpunt = 300.0");
+    fs::write(&file, edited).unwrap();
+    beheer::prepare(&root).unwrap();
+    assert!(root.join("backups/voor-aanpassing-bij-250m/100/stats.toml").exists());
+    let changed = fs::read_to_string(checkpoint.join("stats.toml")).unwrap();
+    assert!(changed.contains("count = 0"), "{changed}");
+
     beheer::milestone(&root, &checkpoint).unwrap();
     assert!(root.join("backups/200m/100/actor.bpk").exists());
     fs::write(root.join("fase.txt"), "9").unwrap();
     assert!(beheer::prepare(Path::new(&root)).is_err());
     fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn default_settings_keep_the_old_weights() {
+    let two = settings::default_phase(2);
+    assert_eq!(two.weights["doelpunt"], 200.0);
+    assert_eq!(two.weights["bal_raken"], 0.0);
+    assert_eq!(two.weights.len(), rewards_count());
+    assert_eq!(two.batch, 100_000);
+    assert!((two.entropy - 0.02).abs() < 1e-6);
+}
+
+fn rewards_count() -> usize {
+    crate::rewards::names().len()
+}
+
+#[test]
+fn typos_are_reported() {
+    let bad = settings::DEFAULT.replace("doelpunt =", "doelpnt =");
+    let error = settings::parse(&bad, 1).unwrap_err().to_string();
+    assert!(error.contains("doelpnt"), "{error}");
+    let bad = settings::DEFAULT.replace("stappen_per_ronde = 50000", "stappen_per_ronde = 60000");
+    assert!(settings::parse(&bad, 1).is_err());
+    assert!(settings::parse(settings::DEFAULT, 7).is_err());
 }

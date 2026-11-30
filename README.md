@@ -14,7 +14,14 @@ Bij de eerste start wordt `fase.txt` aangemaakt met `1`.
 - `2` scoren
 - `3` pro-trucs
 
+Je kunt in `instellingen.toml` ook zelf `[fase.4]` enzovoort toevoegen.
+
 Wisselen: stop met `q`, zet het nieuwe getal in `fase.txt`, start opnieuw. Er komt vanzelf een back-up.
+
+## Instellingen (`instellingen.toml`)
+Wordt bij de eerste start aangemaakt. Per fase: verkenning, leersnelheid, stappen per ronde, epochs, aftrapkans en alle beloningen.
+Aanpassen: stop met `q`, wijzig in Notepad, start opnieuw. Bij andere beloningen komt er vanzelf een back-up (`voor-aanpassing-...`).
+Niets opnieuw te downloaden.
 
 ## Spelen
 1. Download **rlbot-ai-speler** (zelfde Actions-pagina) en pak uit in de trainingsmap, naast `start.bat`.
@@ -30,8 +37,9 @@ Gaat de bot niet bewegen, kijk dan in `speler/speler-fout.txt`.
 Terugzetten: stop, verplaats de mappen uit `checkpoints` ergens anders heen, kopieer de genummerde map uit de back-up naar `checkpoints`.
 
 ## Waar staat wat
-- `trainer/src/rewards.rs`: beloningen en gewichten
+- `instellingen.toml`: gewichten en trainingswaarden
+- `trainer/src/rewards.rs`: wat de beloningen doen
 - `trainer/src/states.rs`: oefensituaties
-- `trainer/src/lib.rs`: trainingsinstellingen
+- `trainer/src/lib.rs`: opbouw van de training
 
 De code in `trainer/` valt onder dezelfde licentie als rlgymppo-rs (zie `LICENSE`).

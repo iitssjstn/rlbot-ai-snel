@@ -1,0 +1,99 @@
+# Instellingen van de training. Pas aan met Notepad.
+# Werkwijze: stop de training met q, wijzig, sla op, start opnieuw met start.bat.
+# Welke fase actief is staat in fase.txt. Je mag zelf fases toevoegen: [fase.4], [fase.5], ...
+# Verander je beloningen, dan maakt de trainer eerst een back-up in de map backups.
+# Beloning op 0 = uit. Getallen met een punt, niet met een komma.
+# Kwijt of kapot? Verwijder dit bestand, dan komt de standaard terug.
+#
+# verkenning        hoe graag de bot nieuwe dingen probeert (0.005 - 0.05)
+# leersnelheid      grootte van elke leerstap (0.0001 - 0.0003 is gebruikelijk)
+# stappen_per_ronde stappen per leerronde, veelvoud van 50000
+# epochs            hoe vaak elke ronde opnieuw geleerd wordt (1 - 4)
+# aftrap_kans       deel van de potjes dat met een aftrap begint (0 - 1), de rest is een oefensituatie
+
+# ---------- Fase 1: bal raken ----------
+[fase.1]
+verkenning = 0.025
+leersnelheid = 0.0002
+stappen_per_ronde = 50000
+epochs = 2
+aftrap_kans = 0.5
+
+[fase.1.beloningen]
+bal_raken = 50.0             # de bal aanraken
+snelheid_naar_bal = 5.0      # naar de bal toe rijden
+neus_naar_bal = 1.0          # met de neus naar de bal wijzen
+in_de_lucht = 0.15           # in de lucht zijn
+luchtraak = 50.0             # bal in de lucht raken (hoger = meer)
+bal_richting_doel = 0.0      # bal beweegt naar het doel van de tegenstander
+doelpunt = 0.0               # scoren (+) en tegendoelpunt (-)
+hard_schot = 0.0             # de bal hard raken
+neus_raak = 0.0              # met de neus raken
+powerslide = 0.0             # slim powersliden om te draaien
+supersonic = 0.0             # supersonic richting de bal
+boost_oppakken = 0.0         # boost pads pakken
+front_flip = 0.0             # vooruit flippen voor snelheid
+goede_kant = 0.0             # tussen bal en eigen doel staan
+boost_sparen = 0.0           # boost overhouden
+bump = 0.0                   # tegenstander bumpen of demoen
+wavedash = 0.0               # wavedash
+flip_reset = 0.0             # flip reset
+air_roll = 0.0               # air roll bij de bal in de lucht
+
+# ---------- Fase 2: scoren ----------
+[fase.2]
+verkenning = 0.02
+leersnelheid = 0.0002
+stappen_per_ronde = 100000
+epochs = 2
+aftrap_kans = 0.5
+
+[fase.2.beloningen]
+bal_raken = 0.0              # de bal aanraken
+snelheid_naar_bal = 0.5      # naar de bal toe rijden
+neus_naar_bal = 0.3          # met de neus naar de bal wijzen
+in_de_lucht = 0.05           # in de lucht zijn
+luchtraak = 5.0              # bal in de lucht raken (hoger = meer)
+bal_richting_doel = 5.0      # bal beweegt naar het doel van de tegenstander
+doelpunt = 200.0             # scoren (+) en tegendoelpunt (-)
+hard_schot = 10.0            # de bal hard raken
+neus_raak = 10.0             # met de neus raken
+powerslide = 0.5             # slim powersliden om te draaien
+supersonic = 0.5             # supersonic richting de bal
+boost_oppakken = 8.0         # boost pads pakken
+front_flip = 4.0             # vooruit flippen voor snelheid
+goede_kant = 0.1             # tussen bal en eigen doel staan
+boost_sparen = 0.1           # boost overhouden
+bump = 0.0                   # tegenstander bumpen of demoen
+wavedash = 0.0               # wavedash
+flip_reset = 0.0             # flip reset
+air_roll = 0.0               # air roll bij de bal in de lucht
+
+# ---------- Fase 3: pro-trucs ----------
+[fase.3]
+verkenning = 0.02
+leersnelheid = 0.0002
+stappen_per_ronde = 100000
+epochs = 2
+aftrap_kans = 0.5
+
+[fase.3.beloningen]
+bal_raken = 0.0              # de bal aanraken
+snelheid_naar_bal = 0.5      # naar de bal toe rijden
+neus_naar_bal = 0.2          # met de neus naar de bal wijzen
+in_de_lucht = 0.05           # in de lucht zijn
+luchtraak = 15.0             # bal in de lucht raken (hoger = meer)
+bal_richting_doel = 5.0      # bal beweegt naar het doel van de tegenstander
+doelpunt = 200.0             # scoren (+) en tegendoelpunt (-)
+hard_schot = 10.0            # de bal hard raken
+neus_raak = 10.0             # met de neus raken
+powerslide = 0.3             # slim powersliden om te draaien
+supersonic = 0.3             # supersonic richting de bal
+boost_oppakken = 5.0         # boost pads pakken
+front_flip = 3.0             # vooruit flippen voor snelheid
+goede_kant = 0.1             # tussen bal en eigen doel staan
+boost_sparen = 0.2           # boost overhouden
+bump = 10.0                  # tegenstander bumpen of demoen
+wavedash = 10.0              # wavedash
+flip_reset = 50.0            # flip reset
+air_roll = 0.1               # air roll bij de bal in de lucht

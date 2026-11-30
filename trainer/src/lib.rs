@@ -1,13 +1,14 @@
 #![recursion_limit = "256"]
-//! 1v1-training. Fase staat in fase.txt: 1 = bal raken, 2 = scoren, 3 = pro-trucs.
+//! 1v1-training. Fase staat in fase.txt, de waarden per fase in instellingen.toml.
 mod beheer;
 mod rewards;
+mod settings;
 mod states;
 #[cfg(test)]
 mod tests;
 
-
 use std::path::Path;
+use std::sync::Arc;
 use std::thread::available_parallelism;
 
 use burn::tensor::Device;
@@ -122,17 +123,19 @@ type TrainingEnv = Env<
     SharedInfo,
 >;
 
-pub fn create_env(phase: usize) -> TrainingEnv {
+pub fn create_env(phase: &settings::Phase) -> TrainingEnv {
     let mut arena = Arena::new(GameMode::Soccar);
     arena.add_car(Team::Blue, CarBodyConfig::OCTANE);
     arena.add_car(Team::Orange, CarBodyConfig::OCTANE);
 
     Env::new(
         arena,
-        states::RandomSituation,
+        states::RandomSituation {
+            kickoff_chance: phase.kickoff_chance,
+        },
         AdvancedObs,
         DefaultAction::default(),
-        rewards::for_phase(phase),
+        rewards::from_weights(&phase.weights),
         any_terminal![OnGoalCondition],
         Timeouts::default(),
         SharedInfo::default(),
@@ -140,18 +143,14 @@ pub fn create_env(phase: usize) -> TrainingEnv {
 }
 
 pub fn default_config(
-    phase: usize,
+    phase: &settings::Phase,
     device: Device,
     render_device: Device,
     skill_tracker_device: Option<Device>,
 ) -> LearnerConfig {
     // SMOKE=<aantal> is alleen voor de automatische proefrun op GitHub.
     let smoke: Option<u64> = std::env::var("SMOKE").ok().and_then(|v| v.parse().ok());
-    let batch_size = match (smoke, phase) {
-        (Some(_), _) => 4_000,
-        (None, 1) => 50_000,
-        _ => 100_000,
-    };
+    let batch_size = if smoke.is_some() { 4_000 } else { phase.batch };
     let num_pools = if smoke.is_some() { 1 } else { 2 };
     let games = if smoke.is_some() { 8 } else { 512 / num_pools };
 
@@ -175,10 +174,10 @@ pub fn default_config(
             mini_batch_size: if smoke.is_some() { 2_000 } else { 50_000 },
             gpu_timestep_buffer_size: batch_size,
             truncation_value_batch_size: batch_size,
-            epochs: 2,
-            learning_rate: 2e-4,
-            // aandeel van de maximale entropy; lager na fase 1
-            entropy_scale: if phase == 1 { 0.025 } else { 0.015 },
+            epochs: phase.epochs,
+            learning_rate: phase.learning_rate,
+            // aandeel van de maximale entropy
+            entropy_scale: phase.entropy,
             max_episode_length: Some((MAX_TICKS / 8) as usize),
             ..Default::default()
         },
@@ -206,17 +205,21 @@ pub fn run(
     _async_skill_tracker: bool,
 ) {
     init_from_default(cfg!(not(debug_assertions))).unwrap();
-    let phase = match beheer::prepare(Path::new(".")) {
-        Ok(phase) => phase,
+    let (number, phase) = match beheer::prepare(Path::new(".")) {
+        Ok(found) => found,
         Err(error) => {
             eprintln!("{error}");
             std::process::exit(1);
         }
     };
-    println!("Fase {phase}");
+    println!(
+        "Fase {number}: verkenning {}, leersnelheid {}, {} stappen per ronde",
+        phase.entropy, phase.learning_rate, phase.batch
+    );
 
-    let mut learner = default_config(phase, device, render_device, skill_tracker_device)
-        .init(move |_| create_env(phase), default_adamw_optimizer());
+    let config = default_config(&phase, device, render_device, skill_tracker_device);
+    let phase = Arc::new(phase);
+    let mut learner = config.init(move |_| create_env(&phase), default_adamw_optimizer());
     learner.load();
     learner.learn();
 }

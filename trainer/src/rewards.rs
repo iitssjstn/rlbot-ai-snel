@@ -1,4 +1,6 @@
-//! Beloningen: een op een overgezet uit rewards.py.
+//! Beloningen: een op een overgezet uit rewards.py. Gewichten staan in instellingen.toml.
+use std::collections::BTreeMap;
+
 use rlgymppo::rlgym::{GameState, Reward};
 use rlgymppo::rocketsim::{ArenaEvent, CarInfo, CarState, Team, Vec3A};
 use rlgymppo::utils::rewards::CombinedRewards;
@@ -305,35 +307,44 @@ impl<SI> Reward<SI> for FrontFlip {
     }
 }
 
-/// Gewichten per fase (fase 1, 2, 3). Gewicht 0 = uit.
-pub fn for_phase(phase: usize) -> CombinedRewards<SharedInfo> {
-    type Boxed = Box<dyn Reward<SharedInfo> + Send>;
-    let table: Vec<(&'static str, Boxed, [f32; 3])> = vec![
-        ("Reward/Touch", Box::new(Touch), [50.0, 0.0, 0.0]),
-        ("Reward/Speed to ball", Box::new(SpeedToBall), [5.0, 0.5, 0.5]),
-        ("Reward/Face ball", Box::new(FaceBall), [1.0, 0.3, 0.2]),
-        ("Reward/In air", Box::new(InAir), [0.15, 0.05, 0.05]),
-        ("Reward/Air touch", Box::new(AirTouch), [50.0, 5.0, 15.0]),
-        ("Reward/Ball to goal", Box::new(VelocityBallToGoal), [0.0, 5.0, 5.0]),
-        ("Reward/Goal", Box::new(Goal), [0.0, 200.0, 200.0]),
-        ("Reward/Power shot", Box::new(PowerShot::default()), [0.0, 10.0, 10.0]),
-        ("Reward/Nose touch", Box::new(NoseTouch::default()), [0.0, 10.0, 10.0]),
-        ("Reward/Power slide", Box::new(PowerSlide), [0.0, 0.5, 0.3]),
-        ("Reward/Supersonic", Box::new(Supersonic), [0.0, 0.5, 0.3]),
-        ("Reward/Boost pickup", Box::new(BoostPickup::default()), [0.0, 8.0, 5.0]),
-        ("Reward/Front flip", Box::new(FrontFlip::default()), [0.0, 4.0, 3.0]),
-        ("Reward/Goal side", Box::new(GoalSide), [0.0, 0.1, 0.1]),
-        ("Reward/Save boost", Box::new(SaveBoost), [0.0, 0.1, 0.2]),
-        ("Reward/Bump", Box::new(Bump), [0.0, 0.0, 10.0]),
-        ("Reward/Wavedash", Box::new(Wavedash::default()), [0.0, 0.0, 10.0]),
-        ("Reward/Flip reset", Box::new(FlipReset::default()), [0.0, 0.0, 50.0]),
-        ("Reward/Air roll", Box::new(AirRoll), [0.0, 0.0, 0.1]),
-    ];
+/// Alle beloningen: naam in instellingen.toml, naam op het scherm, functie.
+fn table() -> Vec<(&'static str, &'static str, Box<dyn Reward<SharedInfo> + Send>)> {
+    vec![
+        ("bal_raken", "Reward/Touch", Box::new(Touch)),
+        ("snelheid_naar_bal", "Reward/Speed to ball", Box::new(SpeedToBall)),
+        ("neus_naar_bal", "Reward/Face ball", Box::new(FaceBall)),
+        ("in_de_lucht", "Reward/In air", Box::new(InAir)),
+        ("luchtraak", "Reward/Air touch", Box::new(AirTouch)),
+        ("bal_richting_doel", "Reward/Ball to goal", Box::new(VelocityBallToGoal)),
+        ("doelpunt", "Reward/Goal", Box::new(Goal)),
+        ("hard_schot", "Reward/Power shot", Box::new(PowerShot::default())),
+        ("neus_raak", "Reward/Nose touch", Box::new(NoseTouch::default())),
+        ("powerslide", "Reward/Power slide", Box::new(PowerSlide)),
+        ("supersonic", "Reward/Supersonic", Box::new(Supersonic)),
+        ("boost_oppakken", "Reward/Boost pickup", Box::new(BoostPickup::default())),
+        ("front_flip", "Reward/Front flip", Box::new(FrontFlip::default())),
+        ("goede_kant", "Reward/Goal side", Box::new(GoalSide)),
+        ("boost_sparen", "Reward/Save boost", Box::new(SaveBoost)),
+        ("bump", "Reward/Bump", Box::new(Bump)),
+        ("wavedash", "Reward/Wavedash", Box::new(Wavedash::default())),
+        ("flip_reset", "Reward/Flip reset", Box::new(FlipReset::default())),
+        ("air_roll", "Reward/Air roll", Box::new(AirRoll)),
+    ]
+}
+
+pub fn names() -> Vec<&'static str> {
+    table().into_iter().map(|(key, _, _)| key).collect()
+}
+
+/// Beloningen met de gewichten uit de instellingen. Gewicht 0 = uit.
+pub fn from_weights(weights: &BTreeMap<String, f32>) -> CombinedRewards<SharedInfo> {
     CombinedRewards::new(
-        table
+        table()
             .into_iter()
-            .filter(|(_, _, w)| w[phase - 1] != 0.0)
-            .map(|(name, reward, w)| (name, reward, w[phase - 1]))
+            .filter_map(|(key, name, reward)| {
+                let weight = weights.get(key).copied().unwrap_or(0.0);
+                (weight != 0.0).then_some((name, reward, weight))
+            })
             .collect(),
     )
 }

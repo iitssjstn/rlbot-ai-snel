@@ -1,4 +1,4 @@
-//! Startsituaties: de helft aftrap, de helft verdedigen, hoge ballen of vrij spel.
+//! Startsituaties: aftrap (kans uit de instellingen), verdedigen, hoge ballen of vrij spel.
 use std::f32::consts::PI;
 
 use rand::RngExt;
@@ -7,7 +7,6 @@ use rlgymppo::rocketsim::{Arena, BallState, CarCore, Mat3A, PhysState, Team, Vec
 
 use crate::SharedInfo;
 
-const KICKOFF_CHANCE: f64 = 0.5;
 const BACK_WALL_Y: f32 = 5120.0;
 const BALL_REST_Z: f32 = 93.15;
 
@@ -18,13 +17,15 @@ enum Kind {
     Free,
 }
 
-pub struct RandomSituation;
+pub struct RandomSituation {
+    pub kickoff_chance: f64,
+}
 
 impl StateSetter<SharedInfo> for RandomSituation {
     fn apply(&mut self, arena: &mut Arena, shared: &mut SharedInfo) {
         let r = &mut shared.rng;
         arena.reset_to_random_kickoff(Some(r.random()));
-        if r.random_bool(KICKOFF_CHANCE) {
+        if r.random_bool(self.kickoff_chance) {
             return;
         }
 
