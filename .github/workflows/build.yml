@@ -132,7 +132,7 @@ jobs:
         run: |
           mkdir -p dist/speler
           cp upstream/target/release/examples/speler.exe dist/speler/rlbot-speler.exe
-          cp speler/bot.toml speler/match.toml speler/play.py dist/speler/
+          cp speler/bot.toml speler/loadout.toml speler/match.toml speler/play.py dist/speler/
           cp speler/speel.bat dist/
 
       - uses: actions/upload-artifact@v4
