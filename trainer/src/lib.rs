@@ -1,6 +1,7 @@
 #![recursion_limit = "256"]
 //! 1v1-training. Fase staat in fase.txt, de waarden per fase in instellingen.toml.
 mod beheer;
+mod custom;
 mod rewards;
 mod settings;
 mod states;
@@ -132,10 +133,11 @@ pub fn create_env(phase: &settings::Phase) -> TrainingEnv {
         arena,
         states::RandomSituation {
             kickoff_chance: phase.kickoff_chance,
+            custom: phase.situations.clone(),
         },
         AdvancedObs,
         DefaultAction::default(),
-        rewards::from_weights(&phase.weights),
+        rewards::for_settings(phase),
         any_terminal![OnGoalCondition],
         Timeouts::default(),
         SharedInfo::default(),

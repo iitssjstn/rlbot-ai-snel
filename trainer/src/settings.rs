@@ -4,18 +4,22 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-use crate::rewards;
+use crate::{custom, rewards};
 
 pub const FILE: &str = "instellingen.toml";
 pub const DEFAULT: &str = include_str!("instellingen.toml");
+const HELP_FILE: &str = "uitleg-bouwdoos.txt";
+const HELP: &str = include_str!("uitleg-bouwdoos.txt");
 const MINI_BATCH: i64 = 50_000;
-const KEYS: [&str; 6] = [
+const KEYS: [&str; 8] = [
     "verkenning",
     "leersnelheid",
     "stappen_per_ronde",
     "epochs",
     "aftrap_kans",
     "beloningen",
+    "eigen_beloning",
+    "situatie",
 ];
 
 #[derive(Clone, Debug)]
@@ -26,17 +30,24 @@ pub struct Phase {
     pub epochs: usize,
     pub kickoff_chance: f64,
     pub weights: BTreeMap<String, f32>,
+    pub rules: Vec<custom::Rule>,
+    pub situations: Vec<custom::Situation>,
 }
 
 impl Phase {
     /// Verandert dit, dan verandert de schaal van de beloningen.
     pub fn reward_signature(&self) -> String {
-        self.weights
+        let fixed = self
+            .weights
             .iter()
             .filter(|(_, weight)| **weight != 0.0)
-            .map(|(name, weight)| format!("{name}={weight}"))
-            .collect::<Vec<_>>()
-            .join(";")
+            .map(|(name, weight)| format!("{name}={weight}"));
+        let own = self
+            .rules
+            .iter()
+            .filter(|rule| rule.weight != 0.0)
+            .map(|rule| format!("{rule:?}").replace('\n', " "));
+        fixed.chain(own).collect::<Vec<_>>().join(";")
     }
 }
 
@@ -62,6 +73,17 @@ fn within(table: &toml::Table, phase: usize, key: &str, min: f64, max: f64) -> i
         )));
     }
     Ok(value)
+}
+
+/// De blokken [[fase.N.<key>]].
+fn blocks<'a>(table: &'a toml::Table, key: &str) -> io::Result<Vec<&'a toml::Table>> {
+    let Some(value) = table.get(key) else {
+        return Ok(Vec::new());
+    };
+    value
+        .as_array()
+        .and_then(|list| list.iter().map(|v| v.as_table()).collect())
+        .ok_or_else(|| invalid(format!("schrijf [[fase.N.{key}]] met dubbele haken")))
 }
 
 /// Haalt een fase uit de tekst en controleert op typfouten.
@@ -98,7 +120,24 @@ pub fn parse(text: &str, phase: usize) -> io::Result<Phase> {
             .ok_or_else(|| invalid(format!("beloning '{name}' is geen getal")))?;
         weights.insert(name.clone(), weight as f32);
     }
-    if weights.values().all(|w| *w == 0.0) {
+    let rules = blocks(table, "eigen_beloning")?
+        .into_iter()
+        .map(|block| custom::parse_rule(block).map_err(invalid))
+        .collect::<io::Result<Vec<_>>>()?;
+    for (index, rule) in rules.iter().enumerate() {
+        if rules[..index].iter().any(|other| other.label == rule.label) {
+            return Err(invalid(format!("twee keer dezelfde naam: {}", rule.label)));
+        }
+    }
+    let situations = blocks(table, "situatie")?
+        .into_iter()
+        .map(|block| custom::parse_situation(block).map_err(invalid))
+        .collect::<io::Result<Vec<_>>>()?;
+    if situations.iter().map(|s| s.chance).sum::<f64>() > 1.0 + 1e-9 {
+        return Err(invalid(format!("[fase.{phase}] de kansen van de situaties zijn samen meer dan 1")));
+    }
+
+    if weights.values().all(|w| *w == 0.0) && rules.iter().all(|r| r.weight == 0.0) {
         return Err(invalid(format!("[fase.{phase}] alle beloningen staan op 0")));
     }
 
@@ -116,6 +155,8 @@ pub fn parse(text: &str, phase: usize) -> io::Result<Phase> {
         epochs: within(table, phase, "epochs", 1.0, 10.0)? as usize,
         kickoff_chance: within(table, phase, "aftrap_kans", 0.0, 1.0)?,
         weights,
+        rules,
+        situations,
     })
 }
 
@@ -125,6 +166,8 @@ pub fn load(root: &Path, phase: usize) -> io::Result<Phase> {
     if !path.exists() {
         fs::write(&path, DEFAULT.replace('\r', "").replace('\n', "\r\n"))?;
     }
+    let help = HELP.replace('\r', "").replace('\n', "\r\n");
+    fs::write(root.join(HELP_FILE), help)?;
     parse(&fs::read_to_string(&path)?, phase)
 }
 

@@ -23,6 +23,10 @@ Wordt bij de eerste start aangemaakt. Per fase: verkenning, leersnelheid, stappe
 Aanpassen: stop met `q`, wijzig in Notepad, start opnieuw. Bij andere beloningen komt er vanzelf een back-up (`voor-aanpassing-...`).
 Niets opnieuw te downloaden.
 
+## Zelf beloningen en situaties maken
+In `instellingen.toml` kun je blokken `[[fase.N.eigen_beloning]]` en `[[fase.N.situatie]]` toevoegen.
+Alle mogelijkheden en voorbeelden staan in `uitleg-bouwdoos.txt` (naast het programma).
+
 ## Spelen
 1. Download **rlbot-ai-speler** (zelfde Actions-pagina) en pak uit in de trainingsmap, naast `start.bat`.
 2. Dubbelklik `speel.bat`. Jij speelt blauw, de bot oranje; hij neemt het nieuwste checkpoint.

@@ -1,11 +1,9 @@
 //! Beloningen: een op een overgezet uit rewards.py. Gewichten staan in instellingen.toml.
-use std::collections::BTreeMap;
-
 use rlgymppo::rlgym::{GameState, Reward};
 use rlgymppo::rocketsim::{ArenaEvent, CarInfo, CarState, Team, Vec3A};
 use rlgymppo::utils::rewards::CombinedRewards;
 
-use crate::SharedInfo;
+use crate::{SharedInfo, custom, settings};
 
 const CAR_MAX_SPEED: f32 = 2300.0;
 const CAR_MAX_ANG_VEL: f32 = 5.5;
@@ -336,15 +334,21 @@ pub fn names() -> Vec<&'static str> {
     table().into_iter().map(|(key, _, _)| key).collect()
 }
 
-/// Beloningen met de gewichten uit de instellingen. Gewicht 0 = uit.
-pub fn from_weights(weights: &BTreeMap<String, f32>) -> CombinedRewards<SharedInfo> {
+/// Vaste en eigen beloningen uit de instellingen. Gewicht 0 = uit.
+pub fn for_settings(phase: &settings::Phase) -> CombinedRewards<SharedInfo> {
+    type Entry = (&'static str, Box<dyn Reward<SharedInfo> + Send>, f32);
+    let own = phase.rules.iter().filter(|r| r.weight != 0.0).map(|rule| -> Entry {
+        let reward = custom::CustomReward::new(rule.clone());
+        (rule.label, Box::new(reward), rule.weight)
+    });
     CombinedRewards::new(
         table()
             .into_iter()
             .filter_map(|(key, name, reward)| {
-                let weight = weights.get(key).copied().unwrap_or(0.0);
+                let weight = phase.weights.get(key).copied().unwrap_or(0.0);
                 (weight != 0.0).then_some((name, reward, weight))
             })
+            .chain(own)
             .collect(),
     )
 }

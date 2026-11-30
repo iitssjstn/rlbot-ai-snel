@@ -8,7 +8,7 @@ use rlgymppo::rocketsim::{
 };
 
 use crate::rewards::*;
-use crate::{SharedInfo, beheer, create_env, settings, states};
+use crate::{SharedInfo, beheer, create_env, custom, settings, states};
 
 fn init() {
     static ONCE: Once = Once::new();
@@ -150,7 +150,11 @@ fn random_situations_move_the_ball() {
     let mut shared = SharedInfo::default();
     let mut moved = 0;
     for _ in 0..200 {
-        states::RandomSituation { kickoff_chance: 0.5 }.apply(&mut env.arena, &mut shared);
+        states::RandomSituation {
+            kickoff_chance: 0.5,
+            custom: Vec::new(),
+        }
+        .apply(&mut env.arena, &mut shared);
         let before = env.current_state().ball.pos;
         for _ in 0..30 {
             env.arena.step_tick();
@@ -224,4 +228,72 @@ fn typos_are_reported() {
     let bad = settings::DEFAULT.replace("stappen_per_ronde = 50000", "stappen_per_ronde = 60000");
     assert!(settings::parse(&bad, 1).is_err());
     assert!(settings::parse(settings::DEFAULT, 7).is_err());
+}
+
+fn block(text: &str) -> toml::Table {
+    text.parse().unwrap()
+}
+
+#[test]
+fn own_reward_needs_all_conditions_and_waits() {
+    let rule = custom::parse_rule(&block(
+        "naam = \"t\"\ngewicht = 2.0\nraakt_bal = true\nmin_balhoogte = 400\nwachttijd_seconden = 1.0",
+    ))
+    .unwrap();
+    let mut reward = custom::CustomReward::new(rule);
+    let mut s = scene();
+    Reward::<()>::reset(&mut reward, &s, &mut ());
+    hit(&mut s);
+    near(one(&mut reward, &s), 0.0); // bal te laag
+    s.ball.phys.pos.z = 800.0;
+    near(one(&mut reward, &s), 1.0);
+    near(one(&mut reward, &s), 0.0); // wachttijd
+    s.tick_count += 121;
+    near(one(&mut reward, &s), 1.0);
+}
+
+#[test]
+fn own_reward_and_situation_typos_are_reported() {
+    let error = custom::parse_rule(&block("naam = \"t\"\ngewicht = 1\nraakt_ball = true"))
+        .unwrap_err();
+    assert!(error.contains("raakt_ball"), "{error}");
+    assert!(custom::parse_situation(&block("kans = 0.1\nbal_z = [900, 100]")).is_err());
+    assert!(custom::parse_situation(&block("kans = 0.1\nbal_hoogte = 5")).is_err());
+}
+
+#[test]
+fn own_situation_is_used_for_both_teams() {
+    init();
+    let situation = custom::parse_situation(&block(
+        "kans = 1.0\nbal_x = 0\nbal_y = 1000\nbal_z = 800\nauto_afstand = 1500\nauto_zijwaarts = 0\nauto_boost = 100",
+    ))
+    .unwrap();
+    let mut setter = states::RandomSituation {
+        kickoff_chance: 0.5,
+        custom: vec![situation],
+    };
+    let mut env = create_env(&settings::default_phase(3));
+    let mut shared = SharedInfo::default();
+    let mut sides = [false; 2];
+    for _ in 0..40 {
+        setter.apply(&mut env.arena, &mut shared);
+        let state = env.current_state();
+        near(state.ball.pos.z, 800.0);
+        near(state.ball.pos.y.abs(), 1000.0);
+        let turn = state.ball.pos.y.signum();
+        sides[usize::from(turn > 0.0)] = true;
+        assert!(state.cars.iter().any(|(_, c)| {
+            (c.pos.y * turn + 500.0).abs() < 1.0 && (c.boost - 100.0).abs() < 1e-3
+        }));
+    }
+    assert_eq!(sides, [true, true]);
+}
+
+#[test]
+fn default_phase_three_has_the_aerial_examples() {
+    let three = settings::default_phase(3);
+    assert_eq!(three.rules.len(), 1);
+    assert_eq!(three.situations.len(), 1);
+    assert!(three.reward_signature().contains("echte aerial"));
+    assert!(!settings::default_phase(2).reward_signature().contains("Eigen"));
 }
