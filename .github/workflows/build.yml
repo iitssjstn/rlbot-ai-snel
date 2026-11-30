@@ -8,6 +8,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   UPSTREAM_COMMIT: c774b30
 
@@ -40,7 +44,7 @@ jobs:
       - name: Short training run through all phases (CPU)
         working-directory: upstream
         run: |
-          run() { sleep 900 | SMOKE=3 timeout 900 cargo run --release -p rlgymppo-trainer --example run --no-default-features --features flex; }
+          run() { SMOKE=3 timeout 900 cargo run --release -p rlgymppo-trainer --example run --no-default-features --features flex < <(sleep 600 >/dev/null 2>&1); }
           cargo build --release -p rlgymppo-trainer --example run --no-default-features --features flex
           for phase in 1 2 3; do
             echo "$phase" > fase.txt
@@ -52,7 +56,6 @@ jobs:
           ls backups | grep voor-fase-3
 
   windows:
-    needs: test
     runs-on: windows-latest
     timeout-minutes: 120
     steps:
