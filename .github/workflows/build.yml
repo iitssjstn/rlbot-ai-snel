@@ -1,0 +1,68 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  UPSTREAM_COMMIT: c774b30
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Get rlgymppo-rs
+        shell: bash
+        run: |
+          git clone https://github.com/VirxEC/rlgymppo_rs.git upstream
+          git -C upstream checkout "$UPSTREAM_COMMIT"
+          cp trainer/lib.rs upstream/rlgymppo-trainer/src/lib.rs
+
+      - name: Install matching PyTorch (LibTorch)
+        shell: bash
+        working-directory: upstream
+        run: |
+          cargo generate-lockfile
+          TCH=$(grep -A1 '^name = "torch-sys"' Cargo.lock | tail -1 | cut -d'"' -f2)
+          case "$TCH" in
+            0.22.*) TORCH=2.9.0 ;;
+            0.23.*) TORCH=2.10.0 ;;
+            *) echo "Unknown torch-sys version: $TCH"; exit 1 ;;
+          esac
+          echo "torch-sys $TCH -> torch $TORCH"
+          echo "TORCH=$TORCH" >> "$GITHUB_ENV"
+          pip install --no-cache-dir "torch==$TORCH" --index-url https://download.pytorch.org/whl/cu128
+
+      - name: Build
+        shell: bash
+        working-directory: upstream
+        env:
+          LIBTORCH_USE_PYTORCH: "1"
+        run: cargo build --release -p rlgymppo-trainer --example run --no-default-features --features torch,tui
+
+      - name: Package
+        shell: bash
+        run: |
+          mkdir dist
+          cp upstream/target/release/examples/run.exe dist/rlbot-snel.exe
+          cp start.bat LICENSE dist/
+          cp upstream/Cargo.lock dist/
+          printf '%s\r\n' "$TORCH" > dist/torch-version.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rlbot-snel-windows
+          path: dist
